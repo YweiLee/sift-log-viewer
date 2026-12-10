@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sift</title>
+  <meta name="description" content="Paste ops logs. Sort by severity and time, fold duplicates, filter by level.">
+  <style>
+    :root {
+      --bg: #10140f;
+      --surface: #181e16;
+      --surface-2: #222a1e;
+      --fg: #e7efe4;
+      --muted: #8f9a88;
+      --line: #313a2c;
+      --accent: #d6a23a;
+      --accent-ink: #1a1406;
+      --critical: #e15a4a;
+      --error: #e08a3c;
+      --warning: #d6a23a;
+      --info: #8fb58a;
+      --debug: #8f9a88;
+      --unknown: #6f786c;
+      --sans: ui-sans-serif, "Segoe UI", sans-serif;
+      --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", monospace;
+      --radius: 0.75rem;
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-font-smoothing: antialiased; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      line-height: 1.5;
+    }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:disabled { cursor: default; opacity: 0.4; }
+    ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+    .wrap { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1rem 2.5rem; }
+    header.top { display: flex; gap: 0.75rem; align-items: flex-start; }
+    .mark {
+      width: 2.5rem; height: 2.5rem; margin-top: 0.15rem; flex: none;
+      display: grid; place-items: center;
+      background: var(--surface); color: var(--accent); border-radius: var(--radius);
+    }
+    h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; text-wrap: balance; }
+    .lede { margin: 0.25rem 0 0; max-width: 36rem; color: var(--muted); font-size: 0.875rem; text-wrap: pretty; }
+    .panel {
+      margin-top: 1.5rem;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+    .panel-bar, .result-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 0.75rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--line);
+    }
+    .panel-bar label, .result-bar h2 { margin: 0; font-size: 0.875rem; font-weight: 500; }
+    textarea {
+      display: block; width: 100%; min-height: 10rem; resize: vertical;
+      border: 0; background: transparent; color: var(--fg);
+      font-family: var(--mono); font-size: 0.875rem; line-height: 1.55;
+      padding: 0.75rem 1rem; outline: none;
+    }
+    textarea::placeholder { color: var(--muted); }
+    .hint { margin: 0; padding: 0.5rem 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.75rem; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .tools { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; }
+    .seg { display: inline-flex; padding: 0.25rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+    .seg button, .ghost, .chip, .solid {
+      min-height: 2.75rem; border-radius: 0.375rem; border: 1px solid transparent; background: transparent; padding: 0 0.75rem;
+    }
+    .seg button[aria-pressed="true"], .solid {
+      background: var(--accent); color: var(--accent-ink); font-weight: 500;
+    }
+    .seg button[aria-pressed="false"] { color: var(--muted); }
+    .ghost { border-color: var(--line); background: var(--surface-2); }
+    .ghost.quiet { background: transparent; color: var(--muted); }
+    .countline { margin: 0; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+    .filters { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      border-color: var(--line); background: var(--surface-2); font-size: 0.875rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .chip[aria-pressed="false"] { background: transparent; color: var(--muted); opacity: 0.6; }
+    .chip .n { color: var(--muted); }
+    .dot { width: 0.5rem; height: 0.5rem; border-radius: 999px; background: var(--unknown); }
+    .dot.CRITICAL { background: var(--critical); }
+    .dot.ERROR { background: var(--error); }
+    .dot.WARNING { background: var(--warning); }
+    .dot.INFO { background: var(--info); }
+    .dot.DEBUG { background: var(--debug); }
+    .all-on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 500; }
+    input[type="search"] {
+      height: 2.75rem; width: min(100%, 16rem); border-radius: 0.375rem;
+      border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+      padding: 0 0.75rem; font: inherit; font-size: 0.875rem; outline: none;
+    }
+    input[type="search"]:focus { border-color: var(--accent); }
+    .actions { display: flex; gap: 0.5rem; }
+    .scroll { max-height: min(70vh, 52rem); overflow: auto; }
+    .log-head, .log-row {
+      display: grid;
+      grid-template-columns: 11.5rem 7.5rem minmax(0, 1fr) 3.25rem;
+      column-gap: 0.75rem; row-gap: 0.25rem; align-items: start;
+      width: 100%; text-align: left;
+    }
+    .log-head {
+      position: sticky; top: 0; z-index: 1; background: var(--surface);
+      padding: 0.5rem 1rem; border-bottom: 1px solid var(--line);
+      color: var(--muted); font-size: 0.75rem; font-weight: 500; letter-spacing: 0.04em;
+    }
+    .log-row {
+      border: 0; border-bottom: 1px solid var(--line); border-left: 2px solid var(--line);
+      background: transparent; padding: 0.75rem 1rem; font-size: 0.875rem;
+    }
+    .log-row:hover { background: var(--surface-2); }
+    .log-row.CRITICAL { border-left-color: var(--critical); }
+    .log-row.ERROR { border-left-color: var(--error); }
+    .log-row.WARNING { border-left-color: var(--warning); }
+    .log-row.INFO { border-left-color: var(--info); }
+    .log-row.DEBUG { border-left-color: var(--debug); }
+    .log-time, .log-count { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .log-count { text-align: right; }
+    .log-sev { font-size: 0.75rem; font-weight: 500; letter-spacing: 0.04em; padding-top: 0.1rem; }
+    .sev-CRITICAL { color: var(--critical); }
+    .sev-ERROR { color: var(--error); }
+    .sev-WARNING { color: var(--warning); }
+    .sev-INFO { color: var(--info); }
+    .sev-DEBUG { color: var(--debug); }
+    .sev-UNKNOWN { color: var(--unknown); }
+    .log-msg { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-family: var(--mono); line-height: 1.55; }
+    .src { display: block; margin-bottom: 0.25rem; color: var(--muted); font-size: 0.75rem; }
+    .raw { display: block; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.75rem; }
+    .empty, .none { padding: 2rem 1rem; color: var(--muted); font-size: 0.875rem; }
+    .ghost-list { list-style: none; margin: 1.25rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+    .ghost-list li {
+      display: flex; align-items: center; gap: 0.75rem;
+      border: 1px solid var(--line); background: var(--bg); border-radius: 0.375rem; padding: 0.5rem 0.75rem;
+    }
+    .bar { height: 0.5rem; flex: 1; border-radius: 999px; background: var(--surface-2); }
+    .foot { margin: 1rem 0 0; color: var(--muted); font-size: 0.75rem; }
+    ul.rows { list-style: none; margin: 0; padding: 0; }
+    @media (max-width: 640px) {
+      textarea { min-height: 6.5rem; }
+      .log-head { display: none; }
+      .log-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+      .log-time { grid-column: 1; grid-row: 1; }
+      .log-sev { grid-column: 2; grid-row: 1; }
+      .log-count { grid-column: 3; grid-row: 1; min-width: 1.75rem; }
+      .log-msg { grid-column: 1 / -1; grid-row: 2; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <span class="mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 5h16M4 12h10M4 19h13"/><circle cx="19" cy="19" r="1.6" fill="currentColor" stroke="none"/>
+        </svg>
+      </span>
+      <div>
+        <h1>Sift</h1>
+        <p class="lede">Paste ops logs. Lines are ordered by severity, then time, and exact duplicates fold into one row.</p>
+      </div>
+    </header>
+
+    <section class="panel" aria-label="Log input">
+      <div class="panel-bar">
+        <label for="log-input">Log lines</label>
+        <div class="row">
+          <button type="button" class="ghost" id="sample">Load sample</button>
+          <button type="button" class="ghost quiet" id="clear">Clear</button>
+        </div>
+      </div>
+      <textarea id="log-input" spellcheck="false" placeholder="2026-12-10T01:14:02Z ERROR [api] upstream timeout&#10;Paste syslog, JSON, or plain lines…"></textarea>
+      <p class="hint" id="hint">One event per line. Indented stack traces stay attached. Times without a zone are read as UTC.</p>
+    </section>
+
+    <section class="tools">
+      <div class="row">
+        <div class="seg" role="group" aria-label="Sort key">
+          <button type="button" data-sort="severity" aria-pressed="true">Severity</button>
+          <button type="button" data-sort="time" aria-pressed="false">Time</button>
+        </div>
+        <div class="seg" role="group" aria-label="Time direction">
+          <button type="button" data-newest="false" aria-pressed="true">Oldest</button>
+          <button type="button" data-newest="true" aria-pressed="false">Newest</button>
+        </div>
+        <div class="seg" role="group" aria-label="Duplicates">
+          <button type="button" data-dedupe="exact" aria-pressed="true">Exact</button>
+          <button type="button" data-dedupe="message" aria-pressed="false">Same message</button>
+          <button type="button" data-dedupe="off" aria-pressed="false">Keep all</button>
+        </div>
+      </div>
+      <p class="countline" id="summary" aria-live="polite">Nothing pasted yet</p>
+    </section>
+
+    <section class="filters">
+      <div class="row" id="chips"></div>
+      <input id="query" type="search" placeholder="Filter message or source" aria-label="Filter message or source">
+    </section>
+
+    <section class="panel" style="margin-top:1rem" aria-label="Results">
+      <div class="result-bar">
+        <h2 id="order-label">By severity, then time · oldest first</h2>
+        <div class="actions">
+          <button type="button" class="ghost quiet" id="copy">Copy</button>
+          <button type="button" class="solid" id="download">Download</button>
+        </div>
+      </div>
+      <div id="stage"></div>
+    </section>
+    <p class="foot">Stays in this browser. Nothing is uploaded.</p>
+  </main>
+  <script>
+    const LEVELS = ["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG", "UNKNOWN"];
+    const KNOWN = ["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"];
+    const LEVEL_WORD = "CRITICAL|EMERGENCY|INFORMATION|WARNING|SEVERE|NOTICE|PANIC|FATAL|ALERT|ERROR|DEBUG|TRACE|VERBOSE|CRIT|EMERG|WARN|INFO|ERR|DBG";
+    const LEVEL_RE_SRC = "(?:" + LEVEL_WORD + ")";
+    const ISO_RE = /(\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)/i;
+    const SYSLOG_RE = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\b/;
+    const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+    const RANK = { CRITICAL: 0, ERROR: 1, WARNING: 2, INFO: 3, DEBUG: 4, UNKNOWN: 5 };
+    const LINE_CAP = 20000;
+    const SAMPLE = [
+      "2026-12-10T01:14:02.331Z CRITICAL [payments] charge declined after 3 retries — stripe timeout",
+      "2026-12-10T01:14:02.331Z CRITICAL [payments] charge declined after 3 retries — stripe timeout",
+      "2026-12-10T01:14:08.102Z ERROR [api] request failed status=502 path=/v1/checkout",
+      "2026-12-10T01:13:44.880Z WARNING [node] disk usage 91% on /var/lib/docker",
+      "2026-12-10T01:18:02.000Z WARNING [node] disk usage 91% on /var/lib/docker",
+      "2026-12-10T01:12:01.000Z INFO [deploy] finished revision=web-1842",
+      "2026-12-10T01:11:55.220Z DEBUG [cache] miss key=session:9f2",
+      "Dec 10 01:15:22 web-01 nginx[884]: ERROR upstream timed out while connecting",
+      '{"ts":"2026-12-10T01:16:03Z","level":"warn","service":"worker","msg":"queue lag 42s"}',
+      "2026-12-10 01:10:12,441 - billing.worker - ERROR - invoice lock timeout order=9912",
+      "[2026-12-10 01:09:01] [INFO] healthcheck ok",
+      "FATAL 2026-12-10T01:17:40Z [db] primary unreachable",
+      "2026-12-10T01:17:40.100Z ERROR [db] connection refused",
+      "    at Pool.connect (pool.js:88:11)",
+      "    at async checkout (charge.js:40:5)",
+      "NOTICE 2026-12-10T01:08:12Z [edge] certificate renewed",
+      ""
+    ].join("\n");
+
+    const state = {
+      text: "",
+      sort: "severity",
+      newest: false,
+      dedupe: "exact",
+      query: "",
+      levels: { CRITICAL: true, ERROR: true, WARNING: true, INFO: true, DEBUG: true, UNKNOWN: true },
+      openKey: null,
+      ready: false
+    };
+
+    function normalizeLevel(raw) {
+      const u = String(raw).toUpperCase();
+      if (["CRITICAL", "CRIT", "FATAL", "PANIC", "EMERG", "EMERGENCY", "ALERT", "SEVERE"].includes(u)) return "CRITICAL";
+      if (u === "ERROR" || u === "ERR") return "ERROR";
+      if (u === "WARNING" || u === "WARN") return "WARNING";
+      if (u === "INFO" || u === "INFORMATION" || u === "NOTICE") return "INFO";
+      if (u === "DEBUG" || u === "DBG" || u === "TRACE" || u === "VERBOSE") return "DEBUG";
+      return "UNKNOWN";
+    }
+    function levelFromValue(value) {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        if (value <= 2) return "CRITICAL";
+        if (value === 3) return "ERROR";
+        if (value === 4) return "WARNING";
+        if (value === 5 || value === 6) return "INFO";
+        return "DEBUG";
+      }
+      if (typeof value === "string") return normalizeLevel(value);
+      return "UNKNOWN";
+    }
+    function pad(n) { return String(n).padStart(2, "0"); }
+    function formatUtc(ms) {
+      const d = new Date(ms);
+      return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()) + " " + pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()) + "Z";
+    }
+    function parseTime(token) {
+      const iso = token.match(/^(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:[.,](\d{1,6}))?(?:\s*(Z|[+-]\d{2}:?\d{2}))?$/i);
+      if (iso) {
+        const frac = iso[7] ? iso[7].padEnd(3, "0").slice(0, 3) : "000";
+        let tz = iso[8] ? iso[8].toUpperCase() : "Z";
+        if (tz !== "Z") {
+          const z = tz.match(/^([+-]\d{2}):?(\d{2})$/);
+          if (!z) return null;
+          tz = z[1] + ":" + z[2];
+        }
+        const t = Date.parse(iso[1] + "-" + iso[2] + "-" + iso[3] + "T" + iso[4] + ":" + iso[5] + ":" + iso[6] + "." + frac + tz);
+        return Number.isNaN(t) ? null : t;
+      }
+      const sys = token.match(/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})$/i);
+      if (!sys) return null;
+      const t = Date.UTC(new Date().getUTCFullYear(), MONTHS[sys[1].toLowerCase()], Number(sys[2]), Number(sys[3]), Number(sys[4]), Number(sys[5]));
+      return Number.isNaN(t) ? null : t;
+    }
+    function pick(obj, keys) {
+      for (const key of keys) if (obj[key] != null && obj[key] !== "") return obj[key];
+      return undefined;
+    }
+    function asText(value) {
+      if (typeof value === "string") return value;
+      if (typeof value === "number" || typeof value === "boolean") return String(value);
+      return "";
+    }
+    function fromJson(line) {
+      if (!line.startsWith("{") || !line.endsWith("}")) return null;
+      let value;
+      try { value = JSON.parse(line); } catch { return null; }
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      const levelRaw = pick(value, ["level", "severity", "lvl", "log_level"]);
+      const timeRaw = pick(value, ["timestamp", "time", "ts", "@timestamp", "datetime", "date"]);
+      const msgRaw = pick(value, ["msg", "message", "text", "event"]);
+      const srcRaw = pick(value, ["service", "logger", "component", "source", "app", "module", "name"]);
+      if (levelRaw == null && timeRaw == null && msgRaw == null) return null;
+      let firstMs = null;
+      if (typeof timeRaw === "number" && Number.isFinite(timeRaw)) firstMs = timeRaw < 1e12 ? timeRaw * 1000 : timeRaw;
+      else if (typeof timeRaw === "string") firstMs = parseTime(timeRaw.trim());
+      return { raw: line, firstMs, lastMs: firstMs, level: levelFromValue(levelRaw), source: asText(srcRaw).trim(), message: asText(msgRaw).trim() || line };
+    }
+    function extractTime(line) {
+      const iso = line.match(ISO_RE);
+      if (iso && iso.index !== undefined) {
+        let start = iso.index, end = iso.index + iso[1].length;
+        if (start > 0 && line[start - 1] === "[" && line[end] === "]") { start -= 1; end += 1; }
+        return { firstMs: parseTime(iso[1].trim()), rest: (line.slice(0, start) + " " + line.slice(end)).replace(/\s+/g, " ").trim() };
+      }
+      const sys = line.match(SYSLOG_RE);
+      if (sys && sys.index !== undefined) {
+        return { firstMs: parseTime(sys[1]), rest: (line.slice(0, sys.index) + " " + line.slice(sys.index + sys[1].length)).replace(/\s+/g, " ").trim() };
+      }
+      return { firstMs: null, rest: line };
+    }
+    function extractLevel(rest) {
+      const lead = rest.match(new RegExp("^[\\s\\[(]*(\\b(?:" + LEVEL_RE_SRC + ")\\b)[\\]\\s:.-]*", "i"));
+      if (lead) return { level: normalizeLevel(lead[1]), rest: rest.slice(lead[0].length).trim() };
+      const bracket = rest.match(new RegExp("\\[\\s*(" + LEVEL_RE_SRC + ")\\s*\\]", "i"));
+      if (bracket && bracket.index !== undefined) {
+        return { level: normalizeLevel(bracket[1]), rest: (rest.slice(0, bracket.index).trim() + " " + rest.slice(bracket.index + bracket[0].length).trim()).trim() };
+      }
+      const mid = rest.match(new RegExp("(^|[\\s:(/-])(" + LEVEL_RE_SRC + ")(?=$|[\\s:)\\]/-])"));
+      if (mid && mid.index !== undefined && mid[2] === mid[2].toUpperCase()) {
+        const start = mid.index + mid[1].length;
+        const before = rest.slice(0, start).trim();
+        if (before.length <= 48) return { level: normalizeLevel(mid[2]), rest: (before + " " + rest.slice(start + mid[2].length).trim()).trim() };
+      }
+      return { level: "UNKNOWN", rest };
+    }
+    function extractSource(rest) {
+      const text = rest.replace(/^[\s|]+/, "").trim();
+      const bracket = text.match(/^\[([^\]]{1,48})\]\s*/);
+      if (bracket && normalizeLevel(bracket[1].trim()) === "UNKNOWN") return { source: bracket[1].trim(), message: text.slice(bracket[0].length).trim() };
+      const sys = text.match(/^([A-Za-z0-9_.-]+)\s+([A-Za-z0-9_.\-/]+)(?:\[\d+\])?:\s+(.*)$/);
+      if (sys && !sys[1].includes("=")) return { source: sys[2], message: sys[3].trim() };
+      return { source: "", message: text };
+    }
+    function parseLine(line) {
+      const json = fromJson(line);
+      if (json) return json;
+      const timed = extractTime(line);
+      const rest = timed.rest.replace(/^[\s\-–—|:]+/, "").trim();
+      let level = "UNKNOWN", source = "", message = rest;
+      const py = rest.match(/^([A-Za-z0-9_./:-]{1,64})\s+-\s+([A-Za-z]+)\s+-\s+([\s\S]+)$/);
+      if (py && normalizeLevel(py[2]) !== "UNKNOWN") {
+        source = py[1]; level = normalizeLevel(py[2]); message = py[3].trim();
+      } else {
+        const lead = extractLevel(rest);
+        level = lead.level;
+        const sourced = extractSource(lead.rest);
+        source = sourced.source; message = sourced.message;
+        if (level === "UNKNOWN") {
+          const again = extractLevel(message);
+          if (again.level !== "UNKNOWN") { level = again.level; message = again.rest; }
+        }
+      }
+      message = message.replace(/^[\s\-–—|:]+/, "").trim() || line.trim();
+      return { raw: line, firstMs: timed.firstMs, lastMs: timed.firstMs, level, source, message };
+    }
+    function isContinuation(line) {
+      if (/^\s+\S/.test(line)) return true;
+      return /^(at\s+\S|Caused by:|\.\.\. \d+ more|\^+)/.test(line.trim());
+    }
+    function parseLog(text) {
+      const lines = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+      const rows = [];
+      let pending = null, truncated = false, seen = 0;
+      const flush = () => {
+        if (!pending) return;
+        rows.push(Object.assign({}, pending, { order: rows.length }));
+        pending = null;
+      };
+      for (const line of lines) {
+        if (line.trim() === "") { flush(); continue; }
+        if (pending && isContinuation(line)) {
+          pending = Object.assign({}, pending, { message: pending.message + "\n" + line.trim(), raw: pending.raw + "\n" + line });
+          continue;
+        }
+        flush();
+        seen += 1;
+        if (seen > LINE_CAP) { truncated = true; break; }
+        pending = parseLine(line.trimEnd());
+      }
+      flush();
+      return { rows, truncated };
+    }
+    function dedupeRows(rows, mode) {
+      if (mode === "off") return rows.map((row) => Object.assign({}, row, { key: "row-" + row.order, count: 1 }));
+      const map = new Map();
+      for (const row of rows) {
+        const key = mode === "exact"
+          ? row.raw.trim()
+          : row.level + "\u0000" + row.source.trim().toLowerCase() + "\u0000" + row.message.replace(/\s+/g, " ").trim().toLowerCase();
+        const existing = map.get(key);
+        if (!existing) { map.set(key, Object.assign({}, row, { key, count: 1 })); continue; }
+        existing.count += 1;
+        if (row.firstMs != null) {
+          existing.firstMs = existing.firstMs == null ? row.firstMs : Math.min(existing.firstMs, row.firstMs);
+          existing.lastMs = existing.lastMs == null ? row.firstMs : Math.max(existing.lastMs, row.firstMs);
+        }
+      }
+      return [...map.values()];
+    }
+    function compareRows(a, b) {
+      const bound = (row) => state.newest ? (row.lastMs ?? row.firstMs) : (row.firstMs ?? row.lastMs);
+      const byTime = () => {
+        const ta = bound(a), tb = bound(b);
+        if (ta == null && tb == null) return 0;
+        if (ta == null) return 1;
+        if (tb == null) return -1;
+        return state.newest ? tb - ta : ta - tb;
+      };
+      if (state.sort === "severity") {
+        const rank = RANK[a.level] - RANK[b.level];
+        if (rank) return rank;
+      }
+      const time = byTime();
+      if (time) return time;
+      if (state.sort === "time") {
+        const rank = RANK[a.level] - RANK[b.level];
+        if (rank) return rank;
+      }
+      return a.order - b.order;
+    }
+    function visibleRows() {
+      const parsed = parseLog(state.text);
+      const deduped = dedupeRows(parsed.rows, state.dedupe);
+      const q = state.query.trim().toLowerCase();
+      const visible = deduped.filter((row) => {
+        if (!state.levels[row.level]) return false;
+        if (!q) return true;
+        return row.message.toLowerCase().includes(q) || row.source.toLowerCase().includes(q) || row.level.toLowerCase().includes(q) || row.raw.toLowerCase().includes(q);
+      });
+      visible.sort(compareRows);
+      return { parsed, deduped, visible };
+    }
+    function formatExport(rows) {
+      return rows.map((row) => {
+        const time = row.firstMs != null ? formatUtc(row.firstMs) : "—".padEnd(20, " ");
+        const source = row.source ? "[" + row.source + "] " : "";
+        const body = row.message.replace(/\s*\n\s*/g, " / ");
+        const count = row.count > 1 ? "  x" + row.count : "";
+        return time + "  " + row.level.padEnd(8, " ") + "  " + source + body + count;
+      }).join("\n");
+    }
+    function titleCase(level) {
+      if (level === "UNKNOWN") return "Other";
+      return level.charAt(0) + level.slice(1).toLowerCase();
+    }
+    function el(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+    function renderChips(counts) {
+      const host = document.getElementById("chips");
+      host.replaceChildren();
+      const allOn = LEVELS.every((level) => state.levels[level]);
+      const all = el("button", allOn ? "ghost all-on" : "ghost quiet", "All");
+      all.type = "button";
+      all.setAttribute("aria-pressed", String(allOn));
+      all.addEventListener("click", () => {
+        for (const level of LEVELS) state.levels[level] = true;
+        render();
+      });
+      host.append(all);
+      const show = KNOWN.concat(counts.UNKNOWN > 0 || !state.levels.UNKNOWN ? ["UNKNOWN"] : []);
+      for (const level of show) {
+        const chip = el("button", "chip");
+        chip.type = "button";
+        chip.setAttribute("aria-pressed", String(state.levels[level]));
+        const dot = el("span", "dot " + level);
+        chip.append(dot, document.createTextNode(titleCase(level)), el("span", "n", String(counts[level])));
+        chip.addEventListener("click", () => { state.levels[level] = !state.levels[level]; render(); });
+        host.append(chip);
+      }
+    }
+    function renderRow(row) {
+      const button = el("button", "log-row " + row.level);
+      button.type = "button";
+      button.setAttribute("aria-expanded", String(state.openKey === row.key));
+      const time = el("span", "log-time", row.firstMs != null ? formatUtc(row.firstMs) : "—");
+      if (row.firstMs != null && row.lastMs != null && row.lastMs - row.firstMs >= 1000) {
+        time.append(el("span", "src", "→ " + formatUtc(row.lastMs)));
+      }
+      const sev = el("span", "log-sev sev-" + row.level, row.level === "UNKNOWN" ? "OTHER" : row.level);
+      const msg = el("span", "log-msg");
+      if (row.source) msg.append(el("span", "src", row.source));
+      msg.append(document.createTextNode(row.message));
+      if (state.openKey === row.key) msg.append(el("span", "raw", row.raw));
+      const count = el("span", "log-count", row.count > 1 ? "×" + row.count : "");
+      button.append(time, sev, msg, count);
+      button.addEventListener("click", () => { state.openKey = state.openKey === row.key ? null : row.key; render(); });
+      const item = el("li");
+      item.append(button);
+      return item;
+    }
+    function render() {
+      const input = document.getElementById("log-input");
+      if (document.activeElement !== input && input.value !== state.text) input.value = state.text;
+      document.getElementById("clear").disabled = !state.text;
+      document.querySelectorAll("[data-sort]").forEach((node) => node.setAttribute("aria-pressed", String(node.dataset.sort === state.sort)));
+      document.querySelectorAll("[data-newest]").forEach((node) => node.setAttribute("aria-pressed", String((node.dataset.newest === "true") === state.newest)));
+      document.querySelectorAll("[data-dedupe]").forEach((node) => node.setAttribute("aria-pressed", String(node.dataset.dedupe === state.dedupe)));
+      const { parsed, deduped, visible } = visibleRows();
+      const counts = { CRITICAL: 0, ERROR: 0, WARNING: 0, INFO: 0, DEBUG: 0, UNKNOWN: 0 };
+      for (const row of deduped) counts[row.level] += 1;
+      const inputLines = state.text.trim() ? state.text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/).filter((line) => line.trim()).length : 0;
+      const folded = Math.max(0, parsed.rows.length - deduped.length);
+      document.getElementById("summary").textContent = inputLines === 0
+        ? "Nothing pasted yet"
+        : inputLines + " lines → " + deduped.length + " rows" + (folded ? " · " + folded + " folded" : "");
+      document.getElementById("hint").textContent = "One event per line. Indented stack traces stay attached. Times without a zone are read as UTC." + (parsed.truncated ? " Only the first 20,000 events are kept." : "");
+      document.getElementById("order-label").textContent = (state.sort === "severity" ? "By severity, then time" : "By time") + (state.newest ? " · newest first" : " · oldest first");
+      document.getElementById("copy").disabled = visible.length === 0;
+      document.getElementById("download").disabled = visible.length === 0;
+      renderChips(counts);
+      const stage = document.getElementById("stage");
+      stage.replaceChildren();
+      if (!state.text.trim()) {
+        const box = el("div", "empty");
+        box.append(el("p", null, "Drop a shift’s worth of lines in the box. Sift pulls out the level and clock, puts critical events first, and collapses repeats."));
+        const list = el("ul", "ghost-list");
+        for (const level of ["CRITICAL", "ERROR", "WARNING"]) {
+          const item = el("li");
+          item.append(el("span", "dot " + level), el("span", null, level), el("span", "bar"));
+          list.append(item);
+        }
+        const trySample = el("button", "solid", "Try the sample shift");
+        trySample.type = "button";
+        trySample.style.marginTop = "1.25rem";
+        trySample.addEventListener("click", () => { state.text = SAMPLE; state.openKey = null; render(); });
+        box.append(list, trySample, el("p", "foot", "Also reads JSON, syslog, and Python logging lines."));
+        stage.append(box);
+        return;
+      }
+      if (!visible.length) {
+        stage.append(el("p", "none", "No rows match these filters."));
+        return;
+      }
+      const scroll = el("div", "scroll");
+      const head = el("div", "log-head");
+      head.append(el("span", null, "Time (UTC)"), el("span", null, "Severity"), el("span", null, "Event"), el("span", null, "Count"));
+      const list = el("ul", "rows");
+      for (const row of visible) list.append(renderRow(row));
+      scroll.append(head, list);
+      stage.append(scroll);
+      if (state.ready) {
+        try {
+          localStorage.setItem("sift.html.text", state.text);
+          localStorage.setItem("sift.html.prefs", JSON.stringify({ sort: state.sort, newest: state.newest, dedupe: state.dedupe }));
+        } catch { /* ignore */ }
+      }
+    }
+
+    document.getElementById("log-input").addEventListener("input", (event) => {
+      state.text = event.target.value;
+      state.openKey = null;
+      render();
+    });
+    document.getElementById("sample").addEventListener("click", () => { state.text = SAMPLE; state.openKey = null; render(); });
+    document.getElementById("clear").addEventListener("click", () => { state.text = ""; state.openKey = null; render(); });
+    document.getElementById("query").addEventListener("input", (event) => { state.query = event.target.value; render(); });
+    document.querySelectorAll("[data-sort]").forEach((node) => node.addEventListener("click", () => { state.sort = node.dataset.sort; render(); }));
+    document.querySelectorAll("[data-newest]").forEach((node) => node.addEventListener("click", () => { state.newest = node.dataset.newest === "true"; render(); }));
+    document.querySelectorAll("[data-dedupe]").forEach((node) => node.addEventListener("click", () => { state.dedupe = node.dataset.dedupe; render(); }));
+    document.getElementById("copy").addEventListener("click", async () => {
+      const body = formatExport(visibleRows().visible);
+      const button = document.getElementById("copy");
+      try {
+        await navigator.clipboard.writeText(body);
+        button.textContent = "Copied";
+        setTimeout(() => { button.textContent = "Copy"; }, 1400);
+      } catch { button.textContent = "Copy"; }
+    });
+    document.getElementById("download").addEventListener("click", () => {
+      const body = formatExport(visibleRows().visible);
+      const blob = new Blob([body ? body + "\n" : ""], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "sift-" + new Date().toISOString().slice(0, 10) + ".log";
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+
+    try {
+      const saved = localStorage.getItem("sift.html.text");
+      if (saved != null) state.text = saved;
+      const prefs = JSON.parse(localStorage.getItem("sift.html.prefs") || "null");
+      if (prefs) {
+        state.sort = prefs.sort === "time" ? "time" : "severity";
+        state.newest = Boolean(prefs.newest);
+        state.dedupe = prefs.dedupe === "message" || prefs.dedupe === "off" ? prefs.dedupe : "exact";
+      }
+    } catch { /* ignore */ }
+    state.ready = true;
+    render();
+  </script>
+</body>
+</html>
